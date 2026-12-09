@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Math Discovery – Parent</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <span class="logo">🦉</span>
+      <h1>Math Discovery — Parent Corner</h1>
+    </header>
+    <p class="sub">Pick a math concept. The tutor will guide your 7th grader to figure it out herself by asking questions, not by giving answers.</p>
+
+    <section class="card">
+      <h2>Create a lesson</h2>
+      <form id="lessonForm">
+        <label for="concept">Math concept <span class="hint">(what should she understand?)</span></label>
+        <input type="text" id="concept" maxlength="500" required placeholder="e.g. Why dividing by a fraction is the same as multiplying by its reciprocal" />
+        <div class="chips" id="chips"></div>
+
+        <label for="studentName">Her name</label>
+        <input type="text" id="studentName" maxlength="40" placeholder="e.g. Maya" />
+
+        <label for="parentNotes">Notes for the tutor <span class="hint">(optional: what she struggles with, what she likes)</span></label>
+        <textarea id="parentNotes" maxlength="1000" placeholder="e.g. She gets nervous about word problems. Loves soccer and baking."></textarea>
+
+        <div class="row mt">
+          <button class="btn" type="submit" id="createBtn">Create lesson</button>
+          <span id="status" class="muted"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" id="created" hidden>
+      <h2>✅ Lesson ready</h2>
+      <p>Open this link on her device (or hand her this one):</p>
+      <div class="row">
+        <a id="learnLink" href="#" target="_blank" class="btn">Open lesson ↗</a>
+        <button class="btn secondary" id="copyBtn" type="button">Copy link</button>
+      </div>
+      <details class="review mt">
+        <summary>See the tutor's private teaching plan</summary>
+        <div class="plan mt" id="planText"></div>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>Lessons</h2>
+      <div id="lessonList" class="muted">Loading…</div>
+    </section>
+  </div>
+
+<script>
+const EXAMPLES = [
+  "Ratios and proportions",
+  "Adding and subtracting negative numbers",
+  "Why dividing by a fraction means multiplying by its reciprocal",
+  "Solving two-step equations",
+  "Percent increase and decrease",
+  "Area of a circle",
+  "Unit rates",
+  "Probability of simple events",
+];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+$("studentName").value = localStorage.getItem("studentName") || "";
+
+for (const ex of EXAMPLES) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "chip"; b.textContent = ex;
+  b.onclick = () => { $("concept").value = ex; $("concept").focus(); };
+  $("chips").appendChild(b);
+}
+
+$("lessonForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    concept: $("concept").value,
+    studentName: $("studentName").value,
+    parentNotes: $("parentNotes").value,
+  };
+  localStorage.setItem("studentName", body.studentName);
+  $("createBtn").disabled = true;
+  $("status").className = "muted";
+  $("status").textContent = "The tutor is planning the lesson… (this can take a little while)";
+  try {
+    const res = await fetch("/api/lessons", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed");
+    const url = `${location.origin}/learn.html?id=${data.id}`;
+    $("learnLink").href = url;
+    $("planText").textContent = data.plan;
+    $("created").hidden = false;
+    $("copyBtn").onclick = async () => {
+      await navigator.clipboard.writeText(url);
+      $("copyBtn").textContent = "Copied!";
+      setTimeout(() => ($("copyBtn").textContent = "Copy link"), 1500);
+    };
+    $("status").textContent = "";
+    $("created").scrollIntoView({ behavior: "smooth" });
+    loadLessons();
+  } catch (err) {
+    $("status").className = "error";
+    $("status").textContent = err.message;
+  } finally {
+    $("createBtn").disabled = false;
+  }
+});
+
+function label(content) {
+  if (content.includes("I'm stuck")) return "💡 (pressed “I'm stuck”)";
+  if (content.includes("I think I get it")) return "✨ (pressed “I think I get it!”)";
+  return content;
+}
+
+async function loadLessons() {
+  const res = await fetch("/api/lessons");
+  const list = await res.json();
+  if (!list.length) { $("lessonList").textContent = "No lessons yet."; return; }
+  $("lessonList").className = "";
+  $("lessonList").innerHTML = list.map((l) => `
+    <div class="lesson-item" data-id="${l.id}">
+      <div>
+        <div class="title">${esc(l.concept)}</div>
+        <div class="muted" style="font-size:.85rem">
+          for ${esc(l.studentName)} · ${new Date(l.createdAt).toLocaleDateString()} ·
+          ${Math.max(l.turns, 0)} replies ${l.finished ? '· <span class="badge">Mastered 🎉</span>' : ""}
+        </div>
+        <details class="review" data-review="${l.id}"><summary>Review conversation & plan</summary><div class="mt"></div></details>
+      </div>
+      <div class="row">
+        <a class="btn small" href="/learn.html?id=${l.id}" target="_blank">Open</a>
+        <button class="btn small secondary" data-del="${l.id}">Delete</button>
+      </div>
+    </div>`).join("");
+
+  document.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+    if (!confirm("Delete this lesson and its conversation?")) return;
+    await fetch(`/api/lessons/${b.dataset.del}`, { method: "DELETE" });
+    loadLessons();
+  });
+  document.querySelectorAll("[data-review]").forEach((d) => d.addEventListener("toggle", async () => {
+    if (!d.open) return;
+    const r = await fetch(`/api/lessons/${d.dataset.review}?view=parent`);
+    const l = await r.json();
+    const convo = l.messages.length
+      ? l.messages.map((m) => `<p><b>${m.role === "assistant" ? "🦉 Tutor" : "🙋 " + esc(l.studentName)}:</b> ${esc(m.role === "user" ? label(m.content) : m.content)}</p>`).join("")
+      : "<p class='muted'>Not started yet.</p>";
+    d.querySelector("div").innerHTML = `${convo}<details class="review"><summary>Teaching plan</summary><div class="plan mt">${esc(l.plan)}</div></details>`;
+  }));
+}
+loadLessons();
+</script>
+</body>
+</html>

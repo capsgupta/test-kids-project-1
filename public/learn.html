@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Math Discovery</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="learn">
+  <div class="learn-header">
+    <span class="avatar">🦉</span>
+    <div>
+      <h1 id="title">Math Discovery</h1>
+      <div class="topic" id="topic"></div>
+    </div>
+  </div>
+
+  <main class="chat" id="chat"></main>
+
+  <div class="composer">
+    <div class="composer-inner">
+      <div class="helpers">
+        <button class="btn warm small" id="stuckBtn" type="button">💡 I'm stuck</button>
+        <button class="btn teal small" id="gotItBtn" type="button">✨ I think I get it!</button>
+      </div>
+      <div class="mathbar" id="mathbar"></div>
+      <form id="form">
+        <input type="text" id="input" autocomplete="off" placeholder="Type your answer or idea…" maxlength="2000" />
+        <button class="btn" id="sendBtn" type="submit">Send</button>
+      </form>
+    </div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const id = new URLSearchParams(location.search).get("id");
+let busy = false;
+let lesson;
+
+const SYMBOLS = ["×", "÷", "−", "/", "=", "<", ">", "²", "√", "π", "%"];
+for (const s of SYMBOLS) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = s;
+  b.onclick = () => {
+    const i = $("input"), p = i.selectionStart ?? i.value.length;
+    i.value = i.value.slice(0, p) + s + i.value.slice(i.selectionEnd ?? p);
+    i.focus(); i.setSelectionRange(p + s.length, p + s.length);
+  };
+  $("mathbar").appendChild(b);
+}
+
+function addMsg(role, text) {
+  const kind = role === "assistant" ? "tutor" : actionLabel(text) ? "action" : "kid";
+  const row = document.createElement("div");
+  row.className = `msg ${kind}`;
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = kind === "action" ? actionLabel(text) : text;
+  if (kind === "tutor") {
+    const who = document.createElement("span"); who.className = "who"; who.textContent = "🦉";
+    row.append(who);
+  }
+  row.append(bubble);
+  $("chat").append(row);
+  scrollDown();
+  return bubble;
+}
+
+function actionLabel(text) {
+  if (text.startsWith("[") && text.includes("I'm stuck")) return "💡 I'm stuck — can I get a hint?";
+  if (text.startsWith("[") && text.includes("I think I get it")) return "✨ I think I get it!";
+  return null;
+}
+
+function scrollDown() { $("chat").scrollTop = $("chat").scrollHeight; }
+
+function setBusy(b) {
+  busy = b;
+  for (const el of ["sendBtn", "stuckBtn", "gotItBtn", "input"]) $(el).disabled = b;
+  if (!b) $("input").focus();
+}
+
+function celebrate() {
+  if (document.querySelector(".celebrate")) return;
+  const div = document.createElement("div");
+  div.className = "celebrate";
+  div.innerHTML = `<div class="big">🎉🌟🎉</div><b>You figured it out yourself!</b><div class="muted">Great thinking today. You can keep chatting if you want to try more problems.</div>`;
+  $("chat").append(div);
+  scrollDown();
+}
+
+async function send(kind, text) {
+  if (busy) return;
+  setBusy(true);
+  if (kind === "message") addMsg("user", text);
+  if (kind === "hint") addMsg("user", "[I'm stuck]");
+  if (kind === "got-it") addMsg("user", "[I think I get it]");
+
+  const bubble = addMsg("assistant", "");
+  bubble.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
+  let text_ = "";
+
+  try {
+    const res = await fetch(`/api/lessons/${id}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, text }),
+    });
+    if (!res.ok) throw new Error((await res.json()).error || "Something went wrong.");
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
+        const ev = /^event: (.*)$/m.exec(raw)?.[1];
+        const data = JSON.parse(/^data: (.*)$/m.exec(raw)?.[1] || "{}");
+        if (ev === "delta") { text_ += data.text; bubble.textContent = text_; scrollDown(); }
+        if (ev === "replace") { text_ = data.text; bubble.textContent = text_; }
+        if (ev === "finished") celebrate();
+        if (ev === "error") throw new Error(data.error);
+      }
+    }
+  } catch (err) {
+    bubble.textContent = "😕 " + err.message;
+  } finally {
+    setBusy(false);
+  }
+}
+
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("input").value.trim();
+  if (!text) return;
+  $("input").value = "";
+  send("message", text);
+});
+$("stuckBtn").onclick = () => send("hint");
+$("gotItBtn").onclick = () => send("got-it");
+
+(async function init() {
+  if (!id) { addMsg("assistant", "Hmm, this link is missing its lesson. Ask your parent for the lesson link!"); setBusy(true); return; }
+  const res = await fetch(`/api/lessons/${id}`);
+  if (!res.ok) { addMsg("assistant", "I couldn't find this lesson. Ask your parent for a new link!"); setBusy(true); return; }
+  lesson = await res.json();
+  $("title").textContent = `Hi ${lesson.studentName}! Let's explore math together`;
+  $("topic").textContent = `Today: ${lesson.concept}`;
+  document.title = `Math Discovery – ${lesson.concept}`;
+  for (const m of lesson.messages) addMsg(m.role, m.content);
+  if (lesson.finished) celebrate();
+  if (!lesson.messages.length) send("start");
+  else setBusy(false);
+})();
+</script>
+</body>
+</html>

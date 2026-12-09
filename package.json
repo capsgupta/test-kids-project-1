@@ -1,0 +1,16 @@
+{
+  "name": "socratic-math-tutor",
+  "version": "1.0.0",
+  "description": "A parent sets a math concept; Claude teaches it to a 7th grader using the Socratic method.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "mock": "MOCK_TUTOR=1 node server.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "express": "^5.3.0"
+  }
+}
