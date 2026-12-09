@@ -1,0 +1,15 @@
+{
+  "name": "Math Discovery tutor",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "postCreateCommand": "npm install",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "Math tutor", "onAutoForward": "openBrowser" }
+  },
+  "secrets": {
+    "ANTHROPIC_API_KEY": {
+      "description": "Anthropic API key for the tutor (from platform.claude.com). Leave empty to use `npm run mock`.",
+      "documentationUrl": "https://platform.claude.com/settings/keys"
+    }
+  }
+}
