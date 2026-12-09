@@ -23,7 +23,7 @@ A small web app for a parent and a 7th grader. It runs entirely in the browser, 
 
 ## Deploying
 
-`.github/workflows/pages.yml` publishes the `public/` folder to GitHub Pages on every push to this branch (or `main`). In the repo's **Settings → Pages**, **Source** must be set to **GitHub Actions**.
+`.github/workflows/pages.yml` publishes the `public/` folder to GitHub Pages on every push to `main`. Make changes on a separate branch and merge them into `main` with a pull request. In the repo's **Settings → Pages**, **Source** must be set to **GitHub Actions**.
 
 ## Run it locally (optional)
 
