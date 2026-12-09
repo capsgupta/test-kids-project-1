@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Math Discovery – Parent</title>
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="wrap">
@@ -13,6 +13,17 @@
       <h1>Math Discovery — Parent Corner</h1>
     </header>
     <p class="sub">Pick a math concept. The tutor will guide your 7th grader to figure it out herself by asking questions, not by giving answers.</p>
+
+    <section class="card" id="keyCard">
+      <h2>🔑 Tutor setup</h2>
+      <p class="muted" id="keyStatus"></p>
+      <label for="apiKey">Anthropic API key <span class="hint">(from platform.claude.com, saved only in this browser)</span></label>
+      <div class="row">
+        <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off" style="flex:1;font:inherit;padding:10px 12px;border:2px solid var(--border);border-radius:12px" />
+        <button class="btn" type="button" id="saveKey">Save</button>
+        <button class="btn secondary" type="button" id="clearKey">Remove</button>
+      </div>
+    </section>
 
     <section class="card">
       <h2>Create a lesson</h2>
@@ -36,7 +47,7 @@
 
     <section class="card" id="created" hidden>
       <h2>✅ Lesson ready</h2>
-      <p>Open this link on her device (or hand her this one):</p>
+      <p>Open the lesson for her <b>on this device and browser</b> (lessons and the key are saved here):</p>
       <div class="row">
         <a id="learnLink" href="#" target="_blank" class="btn">Open lesson ↗</a>
         <button class="btn secondary" id="copyBtn" type="button">Copy link</button>
@@ -53,7 +64,10 @@
     </section>
   </div>
 
-<script>
+<script type="module">
+import { createLesson, friendlyError, isDemo, visibleMessages } from "./js/tutor.js";
+import { listLessons, getLesson, deleteLesson, getApiKey, setApiKey } from "./js/store.js";
+
 const EXAMPLES = [
   "Ratios and proportions",
   "Adding and subtracting negative numbers",
@@ -67,6 +81,18 @@ const EXAMPLES = [
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const learnUrl = (id) => new URL(`learn.html?id=${id}`, location.href).href;
+
+function showKeyStatus() {
+  $("keyStatus").innerHTML = isDemo()
+    ? "⚠️ No key saved — the app runs in <b>demo mode</b> with canned replies. Add a key for the real tutor."
+    : "✅ Key saved in this browser. The real tutor is on.";
+  $("apiKey").value = "";
+  $("apiKey").placeholder = getApiKey() ? "•••• saved ••••" : "sk-ant-...";
+}
+$("saveKey").onclick = () => { if ($("apiKey").value.trim()) setApiKey($("apiKey").value); showKeyStatus(); };
+$("clearKey").onclick = () => { setApiKey(""); showKeyStatus(); };
+showKeyStatus();
 
 $("studentName").value = localStorage.getItem("studentName") || "";
 
@@ -79,84 +105,82 @@ for (const ex of EXAMPLES) {
 
 $("lessonForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const body = {
-    concept: $("concept").value,
-    studentName: $("studentName").value,
-    parentNotes: $("parentNotes").value,
-  };
-  localStorage.setItem("studentName", body.studentName);
+  localStorage.setItem("studentName", $("studentName").value);
   $("createBtn").disabled = true;
   $("status").className = "muted";
   $("status").textContent = "The tutor is planning the lesson… (this can take a little while)";
   try {
-    const res = await fetch("/api/lessons", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    const lesson = await createLesson({
+      concept: $("concept").value,
+      studentName: $("studentName").value,
+      parentNotes: $("parentNotes").value,
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed");
-    const url = `${location.origin}/learn.html?id=${data.id}`;
-    $("learnLink").href = url;
-    $("planText").textContent = data.plan;
+    $("learnLink").href = learnUrl(lesson.id);
+    $("planText").textContent = lesson.plan;
     $("created").hidden = false;
     $("copyBtn").onclick = async () => {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(learnUrl(lesson.id));
       $("copyBtn").textContent = "Copied!";
       setTimeout(() => ($("copyBtn").textContent = "Copy link"), 1500);
     };
     $("status").textContent = "";
     $("created").scrollIntoView({ behavior: "smooth" });
-    loadLessons();
+    renderLessons();
   } catch (err) {
     $("status").className = "error";
-    $("status").textContent = err.message;
+    $("status").textContent = friendlyError(err);
   } finally {
     $("createBtn").disabled = false;
   }
 });
 
 function label(content) {
-  if (content.includes("I'm stuck")) return "💡 (pressed “I'm stuck”)";
-  if (content.includes("I think I get it")) return "✨ (pressed “I think I get it!”)";
+  if (content.startsWith("[") && content.includes("I'm stuck")) return "💡 (pressed “I'm stuck”)";
+  if (content.startsWith("[") && content.includes("I think I get it")) return "✨ (pressed “I think I get it!”)";
   return content;
 }
 
-async function loadLessons() {
-  const res = await fetch("/api/lessons");
-  const list = await res.json();
-  if (!list.length) { $("lessonList").textContent = "No lessons yet."; return; }
+function renderLessons() {
+  const list = listLessons();
+  if (!list.length) { $("lessonList").className = "muted"; $("lessonList").textContent = "No lessons yet."; return; }
   $("lessonList").className = "";
-  $("lessonList").innerHTML = list.map((l) => `
-    <div class="lesson-item" data-id="${l.id}">
+  $("lessonList").innerHTML = list.map((l) => {
+    const replies = l.messages.filter((m) => m.role === "user").length - 1;
+    return `
+    <div class="lesson-item">
       <div>
         <div class="title">${esc(l.concept)}</div>
         <div class="muted" style="font-size:.85rem">
           for ${esc(l.studentName)} · ${new Date(l.createdAt).toLocaleDateString()} ·
-          ${Math.max(l.turns, 0)} replies ${l.finished ? '· <span class="badge">Mastered 🎉</span>' : ""}
+          ${Math.max(replies, 0)} replies ${l.finished ? '· <span class="badge">Mastered 🎉</span>' : ""}
         </div>
         <details class="review" data-review="${l.id}"><summary>Review conversation & plan</summary><div class="mt"></div></details>
       </div>
       <div class="row">
-        <a class="btn small" href="/learn.html?id=${l.id}" target="_blank">Open</a>
+        <a class="btn small" href="${learnUrl(l.id)}" target="_blank">Open</a>
         <button class="btn small secondary" data-del="${l.id}">Delete</button>
       </div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
 
-  document.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+  document.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
     if (!confirm("Delete this lesson and its conversation?")) return;
-    await fetch(`/api/lessons/${b.dataset.del}`, { method: "DELETE" });
-    loadLessons();
+    deleteLesson(b.dataset.del);
+    renderLessons();
   });
-  document.querySelectorAll("[data-review]").forEach((d) => d.addEventListener("toggle", async () => {
+  document.querySelectorAll("[data-review]").forEach((d) => d.addEventListener("toggle", () => {
     if (!d.open) return;
-    const r = await fetch(`/api/lessons/${d.dataset.review}?view=parent`);
-    const l = await r.json();
-    const convo = l.messages.length
-      ? l.messages.map((m) => `<p><b>${m.role === "assistant" ? "🦉 Tutor" : "🙋 " + esc(l.studentName)}:</b> ${esc(m.role === "user" ? label(m.content) : m.content)}</p>`).join("")
+    const l = getLesson(d.dataset.review);
+    const msgs = visibleMessages(l);
+    const convo = msgs.length
+      ? msgs.map((m) => `<p><b>${m.role === "assistant" ? "🦉 Tutor" : "🙋 " + esc(l.studentName)}:</b> ${esc(m.role === "user" ? label(m.content) : m.content)}</p>`).join("")
       : "<p class='muted'>Not started yet.</p>";
     d.querySelector("div").innerHTML = `${convo}<details class="review"><summary>Teaching plan</summary><div class="plan mt">${esc(l.plan)}</div></details>`;
   }));
 }
-loadLessons();
+renderLessons();
+// Refresh when she finishes a lesson in another tab.
+window.addEventListener("storage", renderLessons);
 </script>
 </body>
 </html>
