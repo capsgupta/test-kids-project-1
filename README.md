@@ -40,6 +40,14 @@ Open http://localhost:3000. To use it from her tablet or laptop on the same Wi-F
 
 **Try it without an API key:** `npm run mock` starts the app with canned tutor replies, so you can click through the UI.
 
+## Run it in the cloud (GitHub Codespaces)
+
+1. On the repo's GitHub page, switch to this branch, then click **Code → Codespaces → Create codespace**.
+2. When the terminal at the bottom is ready, run `npm start` (or `npm run mock` if you have no API key).
+3. A browser tab opens with the app. To open it on another device, right-click port 3000 in the **Ports** tab and choose **Port Visibility → Public**, then share that URL.
+
+To use your API key there, add it as a Codespaces secret named `ANTHROPIC_API_KEY` at github.com/settings/codespaces before you create the codespace.
+
 ## How it works
 
 | File | What it does |
