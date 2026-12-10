@@ -3,184 +3,257 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Math Discovery – Parent</title>
+  <title>Math Discovery with Hoot</title>
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
-  <div class="wrap">
-    <header class="top">
-      <span class="logo">🦉</span>
-      <h1>Math Discovery — Parent Corner</h1>
-    </header>
-    <p class="sub">Pick a math concept. The tutor will guide your 7th grader to figure it out herself by asking questions, not by giving answers.</p>
-
-    <section class="card" id="keyCard">
-      <h2>🔑 Tutor setup</h2>
-      <p class="muted" id="keyStatus"></p>
-      <label for="apiKey">Anthropic API key <span class="hint">(from platform.claude.com, saved only in this browser)</span></label>
-      <div class="row">
-        <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off" style="flex:1;font:inherit;padding:10px 12px;border:2px solid var(--border);border-radius:12px" />
-        <button class="btn" type="button" id="saveKey">Save</button>
-        <button class="btn secondary" type="button" id="clearKey">Remove</button>
+<body class="app">
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="parent-link" href="parent.html">Go to Parent corner</a>
+      <div class="side-hero">
+        <h2>Topics</h2>
+        <p>Let's learn together!</p>
+        <span class="owl">🦉</span>
       </div>
-    </section>
+      <nav id="topicNav"></nav>
+    </aside>
 
-    <section class="card">
-      <h2>Create a lesson</h2>
-      <form id="lessonForm">
-        <label for="concept">Math concept <span class="hint">(what should she understand?)</span></label>
-        <input type="text" id="concept" maxlength="500" required placeholder="e.g. Why dividing by a fraction is the same as multiplying by its reciprocal" />
-        <div class="chips" id="chips"></div>
-
-        <label for="studentName">Her name</label>
-        <input type="text" id="studentName" maxlength="40" placeholder="e.g. Maya" />
-
-        <label for="parentNotes">Notes for the tutor <span class="hint">(optional: what she struggles with, what she likes)</span></label>
-        <textarea id="parentNotes" maxlength="1000" placeholder="e.g. She gets nervous about word problems. Loves soccer and baking."></textarea>
-
-        <div class="row mt">
-          <button class="btn" type="submit" id="createBtn">Create lesson</button>
-          <span id="status" class="muted"></span>
+    <main class="main">
+      <header class="chat-head">
+        <button class="icon-btn back-btn" id="backBtn" type="button" aria-label="Back to topics">‹</button>
+        <span class="brand">Hoot <sup>BETA</sup></span>
+        <h1 id="chatTitle">Pick a topic</h1>
+        <div class="menu">
+          <button class="icon-btn" id="menuBtn" type="button" aria-label="More options" hidden>⋮</button>
+          <div class="menu-pop" id="menuPop" hidden>
+            <button type="button" id="restartBtn">↺ Start a new chat on this topic</button>
+          </div>
         </div>
-      </form>
-    </section>
+      </header>
+      <div class="notice" id="notice">Hoot can make mistakes sometimes. Check your work!</div>
 
-    <section class="card" id="created" hidden>
-      <h2>✅ Lesson ready</h2>
-      <p>Open the lesson for her <b>on this device and browser</b> (lessons and the key are saved here):</p>
-      <div class="row">
-        <a id="learnLink" href="#" target="_blank" class="btn">Open lesson ↗</a>
-        <button class="btn secondary" id="copyBtn" type="button">Copy link</button>
+      <section class="welcome" id="welcome">
+        <div class="welcome-inner">
+          <h2 id="welcomeTitle">Hi! I'm Hoot 🦉</h2>
+          <p class="muted">Pick a topic and I'll help you figure it out yourself, one question at a time.</p>
+          <div class="cards" id="cards"></div>
+        </div>
+      </section>
+
+      <section class="chat" id="chat" hidden><div class="chat-inner" id="chatInner"></div></section>
+
+      <div class="composer" id="composer" hidden>
+        <div class="composer-inner">
+          <div class="helpers">
+            <button class="btn warm small" id="stuckBtn" type="button">💡 I'm stuck</button>
+            <button class="btn teal small" id="gotItBtn" type="button">✨ I think I get it!</button>
+          </div>
+          <div class="mathbar" id="mathbar" hidden></div>
+          <form id="form">
+            <button class="math-toggle" id="mathToggle" type="button" aria-pressed="false" title="Math symbols">± ×</button>
+            <input type="text" id="input" autocomplete="off" placeholder="Ask away…" maxlength="2000" />
+            <button class="btn send-btn" id="sendBtn" type="submit" aria-label="Send">➤</button>
+          </form>
+        </div>
       </div>
-      <details class="review mt">
-        <summary>See the tutor's private teaching plan</summary>
-        <div class="plan mt" id="planText"></div>
-      </details>
-    </section>
-
-    <section class="card">
-      <h2>Lessons</h2>
-      <div id="lessonList" class="muted">Loading…</div>
-    </section>
+    </main>
   </div>
 
 <script type="module">
-import { createLesson, friendlyError, isDemo, visibleMessages } from "./js/tutor.js";
-import { listLessons, getLesson, deleteLesson, getApiKey, setApiKey } from "./js/store.js";
-
-const EXAMPLES = [
-  "Ratios and proportions",
-  "Adding and subtracting negative numbers",
-  "Why dividing by a fraction means multiplying by its reciprocal",
-  "Solving two-step equations",
-  "Percent increase and decrease",
-  "Area of a circle",
-  "Unit rates",
-  "Probability of simple events",
-];
+import { TOPIC_GROUPS, ALL_TOPICS, topicById } from "./js/topics.js";
+import { tutorReply, friendlyError, displayMessages, actionLabel, isDemo } from "./js/tutor.js";
+import { currentChatFor, newChat, saveChat, getProfile, listChats } from "./js/store.js";
 
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const learnUrl = (id) => new URL(`learn.html?id=${id}`, location.href).href;
+const GROUP_ICONS = { Learn: "🧮", Chat: "💬", Play: "🎮" };
+let topic = null;
+let chat = null;
+let busy = false;
 
-function showKeyStatus() {
-  $("keyStatus").innerHTML = isDemo()
-    ? "⚠️ No key saved — the app runs in <b>demo mode</b> with canned replies. Add a key for the real tutor."
-    : "✅ Key saved in this browser. The real tutor is on.";
-  $("apiKey").value = "";
-  $("apiKey").placeholder = getApiKey() ? "•••• saved ••••" : "sk-ant-...";
-}
-$("saveKey").onclick = () => { if ($("apiKey").value.trim()) setApiKey($("apiKey").value); showKeyStatus(); };
-$("clearKey").onclick = () => { setApiKey(""); showKeyStatus(); };
-showKeyStatus();
-
-$("studentName").value = localStorage.getItem("studentName") || "";
-
-for (const ex of EXAMPLES) {
-  const b = document.createElement("button");
-  b.type = "button"; b.className = "chip"; b.textContent = ex;
-  b.onclick = () => { $("concept").value = ex; $("concept").focus(); };
-  $("chips").appendChild(b);
+// ---------- sidebar & welcome ----------
+function masteredCount(topicId) {
+  return listChats().filter((c) => c.topicId === topicId).reduce((n, c) => n + (c.mastered || 0), 0);
 }
 
-$("lessonForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  localStorage.setItem("studentName", $("studentName").value);
-  $("createBtn").disabled = true;
-  $("status").className = "muted";
-  $("status").textContent = "The tutor is planning the lesson… (this can take a little while)";
-  try {
-    const lesson = await createLesson({
-      concept: $("concept").value,
-      studentName: $("studentName").value,
-      parentNotes: $("parentNotes").value,
-    });
-    $("learnLink").href = learnUrl(lesson.id);
-    $("planText").textContent = lesson.plan;
-    $("created").hidden = false;
-    $("copyBtn").onclick = async () => {
-      await navigator.clipboard.writeText(learnUrl(lesson.id));
-      $("copyBtn").textContent = "Copied!";
-      setTimeout(() => ($("copyBtn").textContent = "Copy link"), 1500);
-    };
-    $("status").textContent = "";
-    $("created").scrollIntoView({ behavior: "smooth" });
-    renderLessons();
-  } catch (err) {
-    $("status").className = "error";
-    $("status").textContent = friendlyError(err);
-  } finally {
-    $("createBtn").disabled = false;
+function renderNav() {
+  $("topicNav").innerHTML = "";
+  for (const group of TOPIC_GROUPS) {
+    const label = document.createElement("div");
+    label.className = "group-label";
+    label.innerHTML = `<span class="icon">${GROUP_ICONS[group.label] || "•"}</span>${group.label}`;
+    $("topicNav").append(label);
+    for (const t of group.topics) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "topic-btn" + (topic?.id === t.id ? " active" : "");
+      const stars = masteredCount(t.id);
+      b.innerHTML = `<span class="t-emoji">${t.emoji}</span>
+        <span class="t-text"><span class="t-title"></span><span class="t-blurb"></span>
+        ${stars ? `<span class="t-stars">${"⭐".repeat(Math.min(stars, 5))} ${stars} mastered</span>` : ""}</span>
+        <span class="chev">›</span>`;
+      b.querySelector(".t-title").textContent = t.title;
+      b.querySelector(".t-blurb").textContent = t.blurb;
+      b.onclick = () => { location.hash = `topic=${t.id}`; };
+      $("topicNav").append(b);
+    }
   }
+}
+
+function renderCards() {
+  const name = getProfile().studentName;
+  $("welcomeTitle").textContent = name ? `Hi ${name}! I'm Hoot 🦉` : "Hi! I'm Hoot 🦉";
+  $("cards").innerHTML = "";
+  for (const t of ALL_TOPICS) {
+    const c = document.createElement("button");
+    c.type = "button"; c.className = "topic-card";
+    c.innerHTML = `<div class="c-emoji">${t.emoji}</div><span class="c-title"></span><span class="c-blurb"></span>`;
+    c.querySelector(".c-title").textContent = t.title;
+    c.querySelector(".c-blurb").textContent = t.blurb;
+    c.onclick = () => { location.hash = `topic=${t.id}`; };
+    $("cards").append(c);
+  }
+}
+
+// ---------- chat rendering ----------
+function addMsg(role, text, action) {
+  const kind = role === "assistant" ? "tutor" : action ? "action" : "kid";
+  const row = document.createElement("div");
+  row.className = `msg ${kind}`;
+  if (kind === "tutor") {
+    const who = document.createElement("span");
+    who.className = "who"; who.textContent = "🦉";
+    row.append(who);
+  }
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = action || text;
+  row.append(bubble);
+  $("chatInner").append(row);
+  scrollDown();
+  return bubble;
+}
+
+function markMastered(bubble, refreshNav = true) {
+  const tag = document.createElement("div");
+  tag.className = "mastered-tag";
+  tag.textContent = "⭐ Mastered! Great thinking!";
+  bubble.append(document.createElement("br"), tag);
+  if (refreshNav) renderNav();
+}
+
+function scrollDown() { $("chat").scrollTop = $("chat").scrollHeight; }
+
+function setBusy(b) {
+  busy = b;
+  for (const el of ["sendBtn", "stuckBtn", "gotItBtn", "input"]) $(el).disabled = b;
+  if (!b && window.innerWidth > 760) $("input").focus();
+}
+
+async function send(kind, text = "") {
+  if (busy || !chat) return;
+  setBusy(true);
+  if (kind === "message") addMsg("user", text);
+  if (kind === "hint") addMsg("user", "", actionLabel("[I'm stuck]"));
+  if (kind === "got-it") addMsg("user", "", actionLabel("[I think I get it]"));
+
+  const bubble = addMsg("assistant", "");
+  bubble.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
+  const thisChat = chat;
+  try {
+    const { mastered } = await tutorReply(thisChat, kind, text, (t) => {
+      if (chat === thisChat) { bubble.textContent = t; scrollDown(); }
+    });
+    if (mastered && chat === thisChat) markMastered(bubble);
+  } catch (err) {
+    bubble.textContent = "😕 " + friendlyError(err);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// ---------- open a topic ----------
+function openTopic(t, { fresh = false } = {}) {
+  topic = t;
+  chat = (!fresh && currentChatFor(t.id)) || null;
+  if (!chat) {
+    if (fresh) {
+      const old = currentChatFor(t.id);
+      if (old) { old.archived = true; saveChat(old); }
+    }
+    chat = newChat(t.id);
+  }
+  document.body.classList.add("in-chat");
+  $("chatTitle").textContent = `${t.emoji} ${t.title}`;
+  $("welcome").hidden = true;
+  $("chat").hidden = false;
+  $("composer").hidden = false;
+  $("menuBtn").hidden = false;
+  $("chatInner").innerHTML = "";
+  for (const m of displayMessages(chat)) {
+    const bubble = addMsg(m.role, m.content, m.action);
+    if (m.mastered) markMastered(bubble, false);
+  }
+  renderNav();
+  busy = false;
+  if (!chat.messages.length) send("start");
+  else setBusy(false);
+}
+
+function showWelcome() {
+  topic = null; chat = null;
+  document.body.classList.remove("in-chat");
+  $("chatTitle").textContent = "Pick a topic";
+  $("welcome").hidden = false;
+  $("chat").hidden = true;
+  $("composer").hidden = true;
+  $("menuBtn").hidden = true;
+  renderNav();
+  renderCards();
+}
+
+function route() {
+  const id = new URLSearchParams(location.hash.slice(1)).get("topic");
+  const t = id && topicById(id);
+  if (t) openTopic(t); else showWelcome();
+}
+
+// ---------- controls ----------
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("input").value.trim();
+  if (!text) return;
+  $("input").value = "";
+  send("message", text);
 });
+$("stuckBtn").onclick = () => send("hint");
+$("gotItBtn").onclick = () => send("got-it");
+$("backBtn").onclick = () => { location.hash = ""; };
 
-function label(content) {
-  if (content.startsWith("[") && content.includes("I'm stuck")) return "💡 (pressed “I'm stuck”)";
-  if (content.startsWith("[") && content.includes("I think I get it")) return "✨ (pressed “I think I get it!”)";
-  return content;
+$("menuBtn").onclick = (e) => { e.stopPropagation(); $("menuPop").hidden = !$("menuPop").hidden; };
+document.addEventListener("click", () => { $("menuPop").hidden = true; });
+$("restartBtn").onclick = () => { if (topic && !busy) openTopic(topic, { fresh: true }); };
+
+const SYMBOLS = ["×", "÷", "−", "/", "=", "<", ">", "≤", "≥", "²", "√", "π", "%", "°"];
+for (const s of SYMBOLS) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = s;
+  b.onclick = () => {
+    const i = $("input"), p = i.selectionStart ?? i.value.length;
+    i.value = i.value.slice(0, p) + s + i.value.slice(i.selectionEnd ?? p);
+    i.focus(); i.setSelectionRange(p + s.length, p + s.length);
+  };
+  $("mathbar").append(b);
 }
+$("mathToggle").onclick = () => {
+  const open = $("mathbar").hidden;
+  $("mathbar").hidden = !open;
+  $("mathToggle").setAttribute("aria-pressed", String(open));
+};
 
-function renderLessons() {
-  const list = listLessons();
-  if (!list.length) { $("lessonList").className = "muted"; $("lessonList").textContent = "No lessons yet."; return; }
-  $("lessonList").className = "";
-  $("lessonList").innerHTML = list.map((l) => {
-    const replies = l.messages.filter((m) => m.role === "user").length - 1;
-    return `
-    <div class="lesson-item">
-      <div>
-        <div class="title">${esc(l.concept)}</div>
-        <div class="muted" style="font-size:.85rem">
-          for ${esc(l.studentName)} · ${new Date(l.createdAt).toLocaleDateString()} ·
-          ${Math.max(replies, 0)} replies ${l.finished ? '· <span class="badge">Mastered 🎉</span>' : ""}
-        </div>
-        <details class="review" data-review="${l.id}"><summary>Review conversation & plan</summary><div class="mt"></div></details>
-      </div>
-      <div class="row">
-        <a class="btn small" href="${learnUrl(l.id)}" target="_blank">Open</a>
-        <button class="btn small secondary" data-del="${l.id}">Delete</button>
-      </div>
-    </div>`;
-  }).join("");
+if (isDemo()) $("notice").textContent = "Demo mode — a parent can add an API key in the Parent corner for the real tutor.";
 
-  document.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
-    if (!confirm("Delete this lesson and its conversation?")) return;
-    deleteLesson(b.dataset.del);
-    renderLessons();
-  });
-  document.querySelectorAll("[data-review]").forEach((d) => d.addEventListener("toggle", () => {
-    if (!d.open) return;
-    const l = getLesson(d.dataset.review);
-    const msgs = visibleMessages(l);
-    const convo = msgs.length
-      ? msgs.map((m) => `<p><b>${m.role === "assistant" ? "🦉 Tutor" : "🙋 " + esc(l.studentName)}:</b> ${esc(m.role === "user" ? label(m.content) : m.content)}</p>`).join("")
-      : "<p class='muted'>Not started yet.</p>";
-    d.querySelector("div").innerHTML = `${convo}<details class="review"><summary>Teaching plan</summary><div class="plan mt">${esc(l.plan)}</div></details>`;
-  }));
-}
-renderLessons();
-// Refresh when she finishes a lesson in another tab.
-window.addEventListener("storage", renderLessons);
+window.addEventListener("hashchange", route);
+route();
 </script>
 </body>
 </html>
