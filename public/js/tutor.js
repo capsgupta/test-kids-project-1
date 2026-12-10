@@ -1,12 +1,14 @@
 // Talks to Claude straight from the browser. With no API key saved, it
 // uses canned demo replies instead.
 import Anthropic from "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.18.0/+esm";
-import { buildPlanPrompt, buildTutorSystemPrompt, OPENING_NUDGE } from "./prompts.js";
-import { mockPlan, mockTutorReply } from "./mock.js";
-import { getApiKey, saveLesson } from "./store.js";
+import { buildTutorSystemPrompt, openingNudge } from "./prompts.js";
+import { mockTutorReply } from "./mock.js";
+import { getApiKey, getProfile, saveChat } from "./store.js";
+import { topicById } from "./topics.js";
 
 const MODEL = "claude-opus-5-5";
-const DONE = "[LESSON_COMPLETE]";
+const MASTERED = "[MASTERED]";
+const stripMarker = (t) => t.replace(/[ \t]*\[MASTERED\][ \t]*/g, " ");
 
 // Refusal fallback: if the model declines, the API re-runs the request on a
 // fallback model instead of just stopping.
@@ -22,54 +24,20 @@ function client() {
   return new Anthropic({ apiKey: getApiKey(), dangerouslyAllowBrowser: true });
 }
 
-export async function createLesson({ concept, studentName, parentNotes }) {
-  concept = concept.trim().slice(0, 500);
-  studentName = studentName.trim().slice(0, 40) || "friend";
-  parentNotes = parentNotes.trim().slice(0, 1000);
-  if (!concept) throw new Error("Please enter a math concept.");
-
-  let plan;
-  if (isDemo()) {
-    plan = mockPlan(concept);
-  } else {
-    const msg = await client().beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      output_config: { effort: "medium" },
-      ...fallbackOptions,
-      messages: [{ role: "user", content: buildPlanPrompt({ concept, parentNotes }) }],
-    });
-    if (msg.stop_reason === "refusal") throw new Error("The tutor couldn't plan this topic. Try rephrasing it.");
-    plan = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
-  }
-
-  const lesson = {
-    id: crypto.randomUUID().slice(0, 8),
-    concept,
-    studentName,
-    parentNotes,
-    plan,
-    createdAt: new Date().toISOString(),
-    messages: [], // Anthropic MessageParam[] with plain-text content
-    finished: false,
-  };
-  saveLesson(lesson);
-  return lesson;
-}
-
 const BUTTON_TEXT = {
   hint: '[The student pressed the "I\'m stuck" button and wants a hint.]',
   "got-it": '[The student pressed the "I think I get it!" button.]',
 };
 
 // kind: "start" | "message" | "hint" | "got-it". Calls onText(fullTextSoFar) as it streams.
-export async function tutorReply(lesson, kind, text, onText) {
-  const userText = kind === "start" ? OPENING_NUDGE : BUTTON_TEXT[kind] || text.trim().slice(0, 2000);
-  const history = [...lesson.messages, { role: "user", content: userText }];
+export async function tutorReply(chat, kind, text, onText) {
+  const topic = topicById(chat.topicId);
+  const userText = kind === "start" ? openingNudge(topic) : BUTTON_TEXT[kind] || text.trim().slice(0, 2000);
+  const history = [...chat.messages, { role: "user", content: userText }];
 
   let reply = "";
   if (isDemo()) {
-    for (const chunk of mockTutorReply(lesson, kind, userText)) {
+    for (const chunk of mockTutorReply(topic, getProfile(), kind, userText)) {
       reply += chunk;
       onText(reply);
       await new Promise((r) => setTimeout(r, 15));
@@ -81,12 +49,12 @@ export async function tutorReply(lesson, kind, text, onText) {
       output_config: { effort: "medium" },
       ...fallbackOptions,
       cache_control: { type: "ephemeral" },
-      system: buildTutorSystemPrompt(lesson),
+      system: buildTutorSystemPrompt(getProfile(), topic),
       messages: history,
     });
     stream.on("text", (delta) => {
       reply += delta;
-      onText(reply.replace(DONE, ""));
+      onText(stripMarker(reply));
     });
     const final = await stream.finalMessage();
     if (final.stop_reason === "refusal") {
@@ -94,27 +62,39 @@ export async function tutorReply(lesson, kind, text, onText) {
     }
   }
 
-  const finished = reply.includes(DONE);
-  reply = reply.replace(DONE, "").trim();
+  const mastered = reply.includes(MASTERED);
+  reply = stripMarker(reply).trim();
   onText(reply);
 
-  lesson.messages = [...history, { role: "assistant", content: reply }];
-  if (finished) lesson.finished = true;
-  saveLesson(lesson);
-  return { reply, finished };
+  chat.messages = [...history, { role: "assistant", content: reply }];
+  if (mastered) {
+    chat.mastered = (chat.mastered || 0) + 1;
+    chat.masteredAt = [...(chat.masteredAt || []), chat.messages.length - 1];
+  }
+  saveChat(chat);
+  return { reply, mastered };
 }
 
 export function friendlyError(err) {
   console.error(err);
   if (err instanceof Anthropic.AuthenticationError)
-    return "The API key isn't working. Check it under Tutor setup on the Parent page.";
+    return "The API key isn't working. A parent can check it in the Parent corner.";
   if (err instanceof Anthropic.RateLimitError) return "The tutor is busy right now. Wait a moment and try again.";
   if (err instanceof Anthropic.APIConnectionError) return "Couldn't reach the tutor. Check the internet connection.";
   if (err instanceof Anthropic.APIError) return `The tutor had a problem (${err.status}). Try again.`;
   return err?.message || "Something went wrong. Try again.";
 }
 
-// The hidden opening nudge isn't shown in the chat.
-export function visibleMessages(lesson) {
-  return lesson.messages.filter((m) => m.content !== OPENING_NUDGE);
+// Button presses shown as friendly labels; the hidden opening turn is skipped.
+export function displayMessages(chat) {
+  const masteredAt = new Set(chat.masteredAt || []);
+  return chat.messages
+    .map((m, i) => ({ ...m, action: m.role === "user" ? actionLabel(m.content) : null, mastered: masteredAt.has(i) }))
+    .filter((m) => !(m.role === "user" && m.content.startsWith("[The student just opened")));
+}
+
+export function actionLabel(text) {
+  if (text.startsWith("[") && text.includes("I'm stuck")) return "💡 I'm stuck — can I get a hint?";
+  if (text.startsWith("[") && text.includes("I think I get it")) return "✨ I think I get it!";
+  return null;
 }

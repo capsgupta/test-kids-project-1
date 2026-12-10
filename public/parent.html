@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Math Discovery – Parent corner</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <p><a href="./">‹ Back to Hoot</a></p>
+    <header class="top">
+      <span class="logo">🦉</span>
+      <h1>Parent corner</h1>
+    </header>
+    <p class="sub">Set up the tutor and see how she's doing. Everything is saved only in this browser.</p>
+
+    <section class="card">
+      <h2>🔑 Tutor setup</h2>
+      <p class="muted" id="keyStatus"></p>
+      <label for="apiKey">Anthropic API key <span class="hint">(from platform.claude.com)</span></label>
+      <div class="row">
+        <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off" style="flex:1" />
+        <button class="btn" type="button" id="saveKey">Save</button>
+        <button class="btn secondary" type="button" id="clearKey">Remove</button>
+      </div>
+      <p class="muted" style="font-size:.85rem">Tip: set a monthly spend limit for this key at platform.claude.com.</p>
+    </section>
+
+    <section class="card">
+      <h2>👧 About her</h2>
+      <form id="profileForm">
+        <label for="studentName">Her name</label>
+        <input type="text" id="studentName" maxlength="40" placeholder="e.g. Maya" />
+        <label for="parentNotes">Notes for the tutor <span class="hint">(what she struggles with, what she likes, what class is covering)</span></label>
+        <textarea id="parentNotes" maxlength="1000" placeholder="e.g. Class is on proportions this month. She gets nervous about word problems. Loves soccer and baking."></textarea>
+        <div class="row mt">
+          <button class="btn" type="submit">Save</button>
+          <span id="profileStatus" class="muted"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>💬 Her chats</h2>
+      <div id="chatList" class="muted">Loading…</div>
+    </section>
+  </div>
+
+<script type="module">
+import { isDemo, displayMessages } from "./js/tutor.js";
+import { listChats, getChat, deleteChat, getApiKey, setApiKey, getProfile, setProfile } from "./js/store.js";
+import { topicById } from "./js/topics.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function showKeyStatus() {
+  $("keyStatus").innerHTML = isDemo()
+    ? "⚠️ No key saved — Hoot runs in <b>demo mode</b> with canned replies."
+    : "✅ Key saved in this browser. The real tutor is on.";
+  $("apiKey").value = "";
+  $("apiKey").placeholder = getApiKey() ? "•••• saved ••••" : "sk-ant-...";
+}
+$("saveKey").onclick = () => { if ($("apiKey").value.trim()) setApiKey($("apiKey").value); showKeyStatus(); };
+$("clearKey").onclick = () => { setApiKey(""); showKeyStatus(); };
+showKeyStatus();
+
+const profile = getProfile();
+$("studentName").value = profile.studentName;
+$("parentNotes").value = profile.parentNotes;
+$("profileForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  setProfile({ studentName: $("studentName").value.trim().slice(0, 40), parentNotes: $("parentNotes").value.trim().slice(0, 1000) });
+  $("profileStatus").textContent = "Saved ✓";
+  setTimeout(() => ($("profileStatus").textContent = ""), 1500);
+});
+
+function renderChats() {
+  const chats = listChats().filter((c) => c.messages.length);
+  if (!chats.length) { $("chatList").className = "muted"; $("chatList").textContent = "No chats yet."; return; }
+  const name = getProfile().studentName || "Her";
+  $("chatList").className = "";
+  $("chatList").innerHTML = chats.map((c) => {
+    const t = topicById(c.topicId);
+    const replies = c.messages.filter((m) => m.role === "user").length - 1;
+    return `<div class="chat-item">
+      <div class="title">${t ? t.emoji + " " + esc(t.title) : esc(c.topicId)}</div>
+      <div class="muted" style="font-size:.85rem">
+        ${new Date(c.updatedAt).toLocaleString()} · ${Math.max(replies, 0)} replies
+        ${c.mastered ? `· <span class="badge">⭐ ${c.mastered} mastered</span>` : ""}
+        ${c.archived ? "· earlier chat" : ""}
+      </div>
+      <details class="review" data-id="${c.id}"><summary>Read conversation</summary><div class="transcript mt"></div></details>
+      <button class="btn small secondary mt" data-del="${c.id}">Delete</button>
+    </div>`;
+  }).join("");
+
+  document.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
+    if (!confirm("Delete this chat?")) return;
+    deleteChat(b.dataset.del);
+    renderChats();
+  });
+  document.querySelectorAll("details.review").forEach((d) => d.addEventListener("toggle", () => {
+    if (!d.open) return;
+    const c = getChat(d.dataset.id);
+    d.querySelector(".transcript").innerHTML = displayMessages(c).map((m) =>
+      `<p><b>${m.role === "assistant" ? "🦉 Hoot" : "🙋 " + esc(name)}:</b> ${esc(m.action || m.content)}</p>`).join("");
+  }));
+}
+renderChats();
+window.addEventListener("storage", renderChats);
+</script>
+</body>
+</html>
